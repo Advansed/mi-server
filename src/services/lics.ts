@@ -1,20 +1,25 @@
 import { findLogin } from "../auth";
 import { prisma } from "../db";
-import { asBuffer } from "../guid";
-import { accountByCode, accountsByIds, licIdByCode } from "../sql/vesta";
+import { asBuffer, isGuid } from "../guid";
+import { accountByCode, accountsByIds, licCodeByRef, licIdByCode } from "../sql/vesta";
 
 export async function getLic(params: Record<string, unknown>) {
   if (params.token == null) return { success: false, message: "Неверный токен" };
   const user = await findLogin(params.token);
   if (!user) return { success: false, message: "Неверный токен" };
 
-  const code = params.code ?? params.lc;
-  if (code == null || String(code) === "") {
+  let code = String(params.code ?? params.lc ?? "").trim();
+  if (!code) {
     return { success: false, message: "Не указан код лицевого счета" };
   }
 
   try {
-    const data = await accountByCode(String(code), "uniq");
+    if (isGuid(code)) {
+      const resolved = await licCodeByRef(code);
+      if (!resolved) return { success: false, message: "Лицевой счет с указанным кодом не найден" };
+      code = resolved;
+    }
+    const data = await accountByCode(code, "uniq");
     if (!data) return { success: false, message: "Лицевой счет с указанным кодом не найден" };
     return { success: true, data };
   } catch (err) {

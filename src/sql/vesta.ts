@@ -178,18 +178,85 @@ function debtsOf(rows: DebtRow[], licId: Buffer) {
   return [...buckets.values()];
 }
 
+function guidForms(guid: string): string[] {
+  const value = guid.trim();
+  if (!isGuid(value)) return [];
+  const seen = new Set<string>();
+  const forms: string[] = [];
+  for (const form of [value, uniqFromSqlGuid(value)]) {
+    const key = form.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    forms.push(form);
+  }
+  return forms;
+}
+
+function sameGuid(left: string, right: string) {
+  const forms = new Set(guidForms(left).map((form) => form.toLowerCase()));
+  return guidForms(right).some((form) => forms.has(form.toLowerCase()));
+}
+
 async function enrich(lic: LicRow, counters: CounterRow[], debts: DebtRow[], idMode: "uniq" | "hex", strict: boolean) {
   const id = asBuffer(lic.id);
   const subscriberId = toUniq(id);
-  const [agreements, tariffs, activeCount] = await Promise.all([
+  const licKeys = guidForms(subscriberId);
+  const [agreements, tariffs, ownedEquipments, activeCount] = await Promise.all([
     prisma.t_agreements.findMany({ where: { subscriberId } }),
-    prisma.t_tarifes.findMany({ where: { lic: subscriberId } }),
+    prisma.t_tarifes.findMany({ where: { lic: { in: licKeys } } }),
+    prisma.t_equipments.findMany({ where: { lc: { in: licKeys } } }),
     Promise.resolve(counters.filter((row) => sameBytes(row.lc, id)).length),
   ]);
-  const equips = tariffs.length
-    ? await prisma.t_equipments.findMany({ where: { id: { in: tariffs.map((row) => row.equip) } } })
+  const linkedIds = [...new Set(tariffs.flatMap((row) => guidForms(row.equip)))];
+  const linkedEquipments = linkedIds.length
+    ? await prisma.t_equipments.findMany({ where: { id: { in: linkedIds } } })
     : [];
-  const equipById = new Map(equips.map((row) => [row.id, row]));
+  const seenEquip = new Set<string>();
+  const catalog = [];
+  for (const row of [...ownedEquipments, ...linkedEquipments]) {
+    const forms = guidForms(row.id).map((form) => form.toLowerCase());
+    if (forms.some((form) => seenEquip.has(form))) continue;
+    for (const form of forms) seenEquip.add(form);
+    catalog.push(row);
+  }
+  const usedTariffs = new Set<(typeof tariffs)[number]>();
+  const fromCatalog = catalog.map((row) => {
+    const matched = tariffs.filter((tariff) => sameGuid(tariff.equip, row.id));
+    for (const tariff of matched) usedTariffs.add(tariff);
+    const tariff = matched[0];
+    const name = row.name || tariff?.equipName || null;
+    return {
+      equip_id: row.id,
+      work_id: tariff?.works ?? null,
+      work: tariff?.worksName ?? null,
+      equipment: name,
+      name,
+      code: row.code ?? null,
+      number: row.number ?? null,
+      model: row.model ?? null,
+      type: row.type ?? null,
+      release_year: row.releaseDate ?? null,
+      amount: tariff ? (asNumber(tariff.amount) ?? 0) / 3 : null,
+      price: tariff ? asNumber(tariff.tarif) : null,
+    };
+  });
+  const fromTariffs = tariffs.filter((row) => !usedTariffs.has(row)).map((row) => {
+    const name = row.equipName || null;
+    return {
+      equip_id: row.equip,
+      work_id: row.works,
+      work: row.worksName,
+      equipment: name,
+      name,
+      code: null,
+      number: null,
+      model: null,
+      type: null,
+      release_year: null,
+      amount: (asNumber(row.amount) ?? 0) / 3,
+      price: asNumber(row.tarif),
+    };
+  });
   const client = sameBytes(lic.client, VDGO_A) || sameBytes(lic.client, VDGO_B) ? "ВДГО" : "Газоснабжение";
 
   let notice: { type: string; label: string };
@@ -218,21 +285,7 @@ async function enrich(lic: LicRow, counters: CounterRow[], debts: DebtRow[], idM
       start_date: shift1C(row.startDate),
       end_date: row.endDate,
     })),
-    equipments: tariffs.map((row) => {
-      const equip = equipById.get(row.equip);
-      return {
-        equip_id: equip?.id ?? null,
-        work_id: row.works,
-        work: row.worksName,
-        equipment: equip?.name ?? null,
-        number: equip?.number ?? null,
-        model: equip?.model ?? null,
-        type: equip?.type ?? null,
-        release_year: equip?.releaseDate ?? null,
-        amount: (asNumber(row.amount) ?? 0) / 3,
-        price: asNumber(row.tarif),
-      };
-    }),
+    equipments: [...fromCatalog, ...fromTariffs],
   };
 }
 
