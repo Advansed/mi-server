@@ -126,7 +126,7 @@ async function loadSide(ids: Buffer[]) {
   return { counters, debts };
 }
 
-function countersOf(rows: CounterRow[], licId: Buffer, strict: boolean) {
+function countersOf(rows: CounterRow[], licId: Buffer, strict: boolean, dateAsPoverka: boolean) {
   return rows
     .filter((row) => sameBytes(row.lc, licId))
     .map((row) => {
@@ -134,16 +134,20 @@ function countersOf(rows: CounterRow[], licId: Buffer, strict: boolean) {
       const base = shift1C(useMax ? row.max_period : row.period);
       const state = poverkaState(row.diff == null ? null : Number(row.diff));
       const shown = shift1C(row.poverka);
-      const pData = state <= 1 || !shown ? "" : format104(shown);
+      // Дата поверки — всегда, в том числе когда статус «в срок» (0).
+      // poverka исторически был кодом 0/1/2/3; для get_lic это дата, код остаётся в poverka_state.
+      const poverkaDate = shown ? format104(shown) : "";
       return {
         counterId: hexOf(row.id),
         code: row.code,
         name: row.name,
         number: row.number,
         tip: row.tip,
-        poverka: state,
-        p_data: pData,
-        p_text: pText(state, pData, strict),
+        poverka: dateAsPoverka ? poverkaDate : state,
+        poverka_state: state,
+        p_data: poverkaDate,
+        poverka_date: poverkaDate,
+        p_text: pText(state, poverkaDate, strict),
         predIndice: asNumber(useMax ? row.max_indice : row.indice),
         predPeriod: base ? predPeriod(base) : null,
       };
@@ -197,7 +201,14 @@ function sameGuid(left: string, right: string) {
   return guidForms(right).some((form) => forms.has(form.toLowerCase()));
 }
 
-async function enrich(lic: LicRow, counters: CounterRow[], debts: DebtRow[], idMode: "uniq" | "hex", strict: boolean) {
+async function enrich(
+  lic: LicRow,
+  counters: CounterRow[],
+  debts: DebtRow[],
+  idMode: "uniq" | "hex",
+  strict: boolean,
+  dateAsPoverka: boolean
+) {
   const id = asBuffer(lic.id);
   const subscriberId = toUniq(id);
   const licKeys = guidForms(subscriberId);
@@ -274,7 +285,7 @@ async function enrich(lic: LicRow, counters: CounterRow[], debts: DebtRow[], idM
     name: lic.name,
     address: lic.address,
     client,
-    counters: countersOf(counters, id, strict),
+    counters: countersOf(counters, id, strict, dateAsPoverka),
     debts: debtsOf(debts, id),
     notice,
     agreements: agreements.map((row) => ({
@@ -289,10 +300,10 @@ async function enrich(lic: LicRow, counters: CounterRow[], debts: DebtRow[], idM
   };
 }
 
-async function cards(lics: LicRow[], idMode: "uniq" | "hex", strict: boolean) {
+async function cards(lics: LicRow[], idMode: "uniq" | "hex", strict: boolean, dateAsPoverka: boolean) {
   const ids = lics.map((lic) => asBuffer(lic.id));
   const { counters, debts } = await loadSide(ids);
-  return Promise.all(lics.map((lic) => enrich(lic, counters, debts, idMode, strict)));
+  return Promise.all(lics.map((lic) => enrich(lic, counters, debts, idMode, strict, dateAsPoverka)));
 }
 
 export async function accountByCode(code: string, idMode: "uniq" | "hex") {
@@ -303,7 +314,7 @@ export async function accountByCode(code: string, idMode: "uniq" | "hex") {
   `;
   const lic = rows[0];
   if (!lic) return null;
-  const [card] = await cards([lic], idMode, true);
+  const [card] = await cards([lic], idMode, true, true);
   return card ?? null;
 }
 
@@ -316,7 +327,7 @@ export async function accountsByIds(ids: Buffer[]) {
     INNER JOIN OPENJSON(${payload}) j
       ON b.id = CONVERT(binary(16), j.[value], 2)
   `;
-  return cards(rows, "hex", false);
+  return cards(rows, "hex", false, false);
 }
 
 export async function findLics(params: Record<string, unknown>) {

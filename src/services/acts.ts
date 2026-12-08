@@ -3,6 +3,137 @@ import { findLogin } from "../auth";
 import { prisma } from "../db";
 import { isGuid } from "../guid";
 import { dateOnly, parseJson } from "../json";
+import { accountByCode } from "../sql/vesta";
+
+type ActMrrEquipment = {
+  equip_id: string;
+  model: string;
+  number: string;
+  seal: string;
+  amount: string;
+  conclusion: string;
+  verify_date: string;
+  flow: string;
+};
+
+function asObj(raw: unknown): Record<string, unknown> {
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+}
+
+function str(v: unknown): string {
+  return v === null || v === undefined ? "" : String(v).trim();
+}
+
+function normKey(v: unknown): string {
+  return str(v).toLowerCase().replace(/\s+/g, "");
+}
+
+function worksList(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    for (const key of ["works", "work_list", "jobs", "services_list"]) {
+      if (Array.isArray(obj[key])) return obj[key] as unknown[];
+    }
+  }
+  return [];
+}
+
+function counterNumber(c: Record<string, unknown>): string {
+  return str(c.number ?? c.code ?? c.counter ?? c.num ?? c.serial);
+}
+
+function counterLabel(c: Record<string, unknown>): string {
+  return normKey(c.tip ?? c.type ?? c.name ?? c.title ?? c.model);
+}
+
+function toIsoDate(v: string): string {
+  const s = str(v);
+  if (!s) return "";
+  const dmy = s.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  return s;
+}
+
+function findCounter(
+  counters: unknown[],
+  number: string,
+  modelHint = ""
+): Record<string, unknown> | null {
+  const byNumber = normKey(number);
+  if (byNumber) {
+    for (const raw of counters) {
+      const c = asObj(raw);
+      if (normKey(counterNumber(c)) === byNumber) return c;
+    }
+  }
+
+  const byModel = normKey(modelHint);
+  if (!byModel) return null;
+  const modelMatches = counters
+    .map((raw) => asObj(raw))
+    .filter((c) => {
+      const label = counterLabel(c);
+      return label && (label === byModel || label.includes(byModel) || byModel.includes(label));
+    });
+  return modelMatches.length === 1 ? modelMatches[0] : null;
+}
+
+function dateText(value: unknown): string {
+  if (typeof value === "number") return "";
+  const text = str(value);
+  if (!text || text === "0" || /^\d$/.test(text)) return "";
+  return text;
+}
+
+function counterVerifyDate(c: Record<string, unknown>): string {
+  const raw = [c.poverka_date, c.p_data, c.verify_date, c.verifyDate, c.poverka].map(dateText).find(Boolean);
+  return toIsoDate(raw ?? "");
+}
+
+/** Строки приборов для черновика actmrr: works заявки + counters ЛС. */
+async function buildActMrrEquipments(order: {
+  works: string | null;
+  lic: string | null;
+}): Promise<ActMrrEquipment[]> {
+  const works = worksList(parseJson(order.works));
+  if (!works.length) return [];
+
+  let counters: unknown[] = [];
+  const licCode = str(order.lic);
+  if (licCode) {
+    try {
+      const lic = await accountByCode(licCode, "uniq");
+      if (lic && Array.isArray((lic as { counters?: unknown[] }).counters)) {
+        counters = (lic as { counters: unknown[] }).counters;
+      }
+    } catch {
+      counters = [];
+    }
+  }
+
+  return works.map((raw) => {
+    const w = asObj(raw);
+    const workNumber = str(w.number ?? w.num ?? w.serial ?? w.code);
+    const workModel = str(
+      w.equipment ?? w.equipments ?? w.equipment_name ?? w.equip_name ?? w.model ?? w.name ?? w.title ?? w.mark
+    );
+    const matched = findCounter(counters, workNumber, workModel);
+    const number = workNumber || (matched ? counterNumber(matched) : "");
+    const amount = matched ? str(matched.predIndice ?? matched.indice ?? matched.value ?? matched.indication) : "";
+    return {
+      equip_id: str(w.id ?? w.equip_id ?? w.equipment_id ?? matched?.counterId ?? matched?.id),
+      model: workModel || str(matched?.tip ?? matched?.name ?? matched?.model),
+      number,
+      seal: str(matched?.seal ?? matched?.seal_number ?? ""),
+      amount,
+      conclusion: "",
+      verify_date: matched ? counterVerifyDate(matched) : "",
+      flow: str(matched?.flow ?? matched?.direction ?? ""),
+    };
+  });
+}
 
 const ACT_PREFIX: Record<string, string> = {
   actbr: "АКТ-01",
@@ -97,19 +228,22 @@ export async function getAct(params: Record<string, unknown>) {
     if (!order) return { success: false, message: "Заявка не найдена" };
 
     const now = new Date();
+    const actType = params.act_type;
+    const equipments =
+      actType === "actmrr" ? await buildActMrrEquipments({ works: order.works, lic: order.lic }) : [];
 
     return {
       success: true,
       data: {
-        type: params.act_type,
+        type: actType,
         invoice_id: order.id,
         lic_id: order.licId,
-        act_number: await nextActNumber(params.act_type),
+        act_number: await nextActNumber(actType),
         act_date: dateOnly(now),
         created_at: now,
         updated_at: now,
         status: "draft",
-        title: ACT_TITLE[params.act_type] ?? null,
+        title: ACT_TITLE[actType] ?? null,
         details: [
           {
             technician_name: user.name,
@@ -120,7 +254,8 @@ export async function getAct(params: Record<string, unknown>) {
             object_address: order.address,
             object_type: "",
             agree: null,
-            equipments: [],
+            ...(actType === "actmrr" ? { mr_object: "" } : {}),
+            equipments,
           },
         ],
       },
