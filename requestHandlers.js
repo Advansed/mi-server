@@ -98,11 +98,78 @@ const version                   = async ( res ) => {
 }
 
 
+function licCards(body) {
+  if (!body || typeof body !== "object") return [];
+  if (Array.isArray(body.data)) return body.data.filter((item) => item && typeof item === "object");
+  if (body.data && typeof body.data === "object") return [body.data];
+  return [];
+}
+
+function isPoverkaStatus(value) {
+  return typeof value === "number" || (typeof value === "string" && /^\d+$/.test(value.trim()));
+}
+
+async function fillPoverkaDates(body) {
+  const lics = licCards(body);
+  const codes = [...new Set(lics.map((lic) => (lic.code == null ? "" : String(lic.code).trim())).filter(Boolean))];
+  if (!codes.length) return;
+
+  const rows = await runQuery(
+    `SELECT l.code AS lic,
+            b1.number AS number,
+            b1.code AS counterCode,
+            FORMAT(DATEADD(YEAR, -2000, b1.Poverka), 'dd.MM.yyyy') AS poverka,
+            FORMAT(DATEADD(YEAR, -2000, b1.period), 'dd.MM.yyyy') AS predPeriod,
+            b1.indice AS predIndice
+     FROM inter_vesta.dbo.t_counters b1
+     INNER JOIN inter_vesta.dbo.t_lics l ON b1.lc = l.id
+     INNER JOIN OPENJSON(@p0) j ON l.code = j.[value]
+     WHERE b1.active = 0x01`,
+    [JSON.stringify(codes)]
+  );
+
+  const byLic = new Map();
+  for (const row of rows || []) {
+    const list = byLic.get(row.lic) || [];
+    list.push(row);
+    byLic.set(row.lic, list);
+  }
+
+  for (const lic of lics) {
+    const counters = Array.isArray(lic.counters) ? lic.counters : [];
+    const dates = byLic.get(lic.code) || [];
+    for (const counter of counters) {
+      const match =
+        dates.find((row) => row.number && row.number === counter.number) ||
+        dates.find((row) => row.counterCode && row.counterCode === counter.code) ||
+        (dates.length === 1 ? dates[0] : null);
+      if (!match) continue;
+      if (match.poverka) {
+        if (isPoverkaStatus(counter.poverka)) counter.poverka_state = Number(counter.poverka);
+        counter.poverka = match.poverka;
+        counter.p_data = match.poverka;
+        counter.poverka_date = match.poverka;
+      }
+      if (match.predPeriod) counter.predPeriod = match.predPeriod;
+      if (match.predIndice != null && match.predIndice !== "") counter.predIndice = match.predIndice;
+    }
+  }
+}
+
 const method                    = async (path, params, res) => {
 
     const result = await runQuery("exec p_" + path + " @p0", [JSON.stringify( params )] );
+    const body = JSON.parse(result[0].data);
 
-    res.json( JSON.parse(result[0].data) );
+    if (path === "get_lic" || path === "get_lics") {
+      try {
+        await fillPoverkaDates(body);
+      } catch (err) {
+        console.error("poverka date", err);
+      }
+    }
+
+    res.json(body);
 
 }
 
