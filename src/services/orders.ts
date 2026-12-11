@@ -119,6 +119,14 @@ export async function listMpInvoices(params: Record<string, unknown>) {
     orderBy: { date: "desc" },
     take: 50,
   });
+  const typeIds = [...new Set(rows.flatMap((row) => (row.workType && isGuid(row.workType) ? [row.workType] : [])))];
+  const types = typeIds.length
+    ? await prisma.t_work_types.findMany({
+        where: { id: { in: typeIds } },
+        select: { id: true, name: true },
+      })
+    : [];
+  const typeName = new Map(types.map((type) => [type.id.toLowerCase(), type.name ?? ""]));
   return {
     success: true,
     data: rows.map((row) => ({
@@ -131,6 +139,7 @@ export async function listMpInvoices(params: Record<string, unknown>) {
       address: { address: row.address, lat: asNumber(row.lat), lon: asNumber(row.lon) },
       lic: row.lic,
       service: row.description,
+      work_type: row.workType ? typeName.get(row.workType.toLowerCase()) || "" : "",
       status: row.statusEx,
       plan_date: row.planDate,
       complete_date: row.completeDate,
