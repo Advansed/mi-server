@@ -135,7 +135,6 @@ function countersOf(rows: CounterRow[], licId: Buffer, strict: boolean) {
       const state = poverkaState(row.diff == null ? null : Number(row.diff));
       const shown = shift1C(row.poverka);
       // Дата поверки — всегда, в том числе когда статус «в срок» (0).
-      // Код 0/1/2/3 остаётся в poverka_state, в poverka — сама дата.
       const poverkaDate = shown ? format104(shown) : "";
       return {
         counterId: hexOf(row.id),
@@ -143,9 +142,7 @@ function countersOf(rows: CounterRow[], licId: Buffer, strict: boolean) {
         name: row.name,
         number: row.number,
         tip: row.tip,
-        poverka: poverkaDate,
         poverka_state: state,
-        p_data: poverkaDate,
         poverka_date: poverkaDate,
         p_text: pText(state, poverkaDate, strict),
         predIndice: asNumber(useMax ? row.max_indice : row.indice),

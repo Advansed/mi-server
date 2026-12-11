@@ -39,8 +39,19 @@ function worksList(raw: unknown): unknown[] {
   return [];
 }
 
+function markedNumber(text: string): string {
+  const match = text.match(/№\s*([0-9A-Za-zА-Яа-я-]+)/);
+  return match ? match[1] : "";
+}
+
 function counterNumber(c: Record<string, unknown>): string {
-  return str(c.number ?? c.code ?? c.counter ?? c.num ?? c.serial);
+  return str(c.number ?? c.code ?? c.counter ?? c.num ?? c.serial) || markedNumber(str(c.name ?? c.title));
+}
+
+function counterIds(c: Record<string, unknown>): string[] {
+  return [c.number, c.code, c.counter, c.num, c.serial, markedNumber(str(c.name ?? c.title))]
+    .map((value) => normKey(value))
+    .filter(Boolean);
 }
 
 function counterLabel(c: Record<string, unknown>): string {
@@ -65,7 +76,7 @@ function findCounter(
   if (byNumber) {
     for (const raw of counters) {
       const c = asObj(raw);
-      if (normKey(counterNumber(c)) === byNumber) return c;
+      if (counterIds(c).includes(byNumber)) return c;
     }
   }
 
@@ -80,6 +91,24 @@ function findCounter(
   return modelMatches.length === 1 ? modelMatches[0] : null;
 }
 
+function matchedCounter(counters: unknown[], number: string, modelHint = ""): Record<string, unknown> | null {
+  return findCounter(counters, number, modelHint) ?? (counters.length === 1 ? asObj(counters[0]) : null);
+}
+
+function equipmentFromCounter(raw: unknown): ActMrrEquipment {
+  const c = asObj(raw);
+  return {
+    equip_id: str(c.counterId ?? c.id),
+    model: str(c.tip ?? c.name ?? c.model),
+    number: counterNumber(c),
+    seal: str(c.seal ?? c.seal_number ?? ""),
+    amount: str(c.predIndice ?? c.indice ?? c.value ?? c.indication),
+    conclusion: "",
+    verify_date: counterVerifyDate(c),
+    flow: str(c.flow ?? c.direction ?? ""),
+  };
+}
+
 function dateText(value: unknown): string {
   if (typeof value === "number") return "";
   const text = str(value);
@@ -88,17 +117,16 @@ function dateText(value: unknown): string {
 }
 
 function counterVerifyDate(c: Record<string, unknown>): string {
-  const raw = [c.poverka_date, c.p_data, c.verify_date, c.verifyDate, c.poverka].map(dateText).find(Boolean);
+  const raw = [c.poverka_date, c.verify_date, c.verifyDate].map(dateText).find(Boolean);
   return toIsoDate(raw ?? "");
 }
 
-/** Строки приборов для черновика actmrr: works заявки + counters ЛС. */
+/** Строки приборов для черновика actmrr и actplomb: works заявки + counters ЛС. */
 async function buildActMrrEquipments(order: {
   works: string | null;
   lic: string | null;
 }): Promise<ActMrrEquipment[]> {
   const works = worksList(parseJson(order.works));
-  if (!works.length) return [];
 
   let counters: unknown[] = [];
   const licCode = str(order.lic);
@@ -113,14 +141,16 @@ async function buildActMrrEquipments(order: {
     }
   }
 
+  if (!works.length) return counters.map(equipmentFromCounter);
+
   return works.map((raw) => {
     const w = asObj(raw);
     const workNumber = str(w.number ?? w.num ?? w.serial ?? w.code);
     const workModel = str(
       w.equipment ?? w.equipments ?? w.equipment_name ?? w.equip_name ?? w.model ?? w.name ?? w.title ?? w.mark
     );
-    const matched = findCounter(counters, workNumber, workModel);
-    const number = workNumber || (matched ? counterNumber(matched) : "");
+    const matched = matchedCounter(counters, workNumber, workModel);
+    const number = (matched ? counterNumber(matched) : "") || markedNumber(workModel) || workNumber;
     const amount = matched ? str(matched.predIndice ?? matched.indice ?? matched.value ?? matched.indication) : "";
     return {
       equip_id: str(w.id ?? w.equip_id ?? w.equipment_id ?? matched?.counterId ?? matched?.id),
@@ -230,7 +260,9 @@ export async function getAct(params: Record<string, unknown>) {
     const now = new Date();
     const actType = params.act_type;
     const equipments =
-      actType === "actmrr" ? await buildActMrrEquipments({ works: order.works, lic: order.lic }) : [];
+      actType === "actmrr" || actType === "actplomb"
+        ? await buildActMrrEquipments({ works: order.works, lic: order.lic })
+        : [];
 
     return {
       success: true,
@@ -254,7 +286,6 @@ export async function getAct(params: Record<string, unknown>) {
             object_address: order.address,
             object_type: "",
             agree: null,
-            ...(actType === "actmrr" ? { mr_object: "" } : {}),
             equipments,
           },
         ],
@@ -306,6 +337,7 @@ export async function setAct(params: Record<string, unknown>) {
   const details =
     params.details == null ? null : typeof params.details === "string" ? params.details : JSON.stringify(params.details);
   const now = new Date();
+  const posted = Buffer.from([0x00]);
 
   try {
     const existing = isGuid(params.id)
@@ -330,6 +362,7 @@ export async function setAct(params: Record<string, unknown>) {
             documentScanPath:
               params.document_scan_path == null ? existing.documentScanPath : String(params.document_scan_path),
             details,
+            posted,
             ...(licId ? { licId } : {}),
             updatedAt: now,
           },
@@ -348,6 +381,7 @@ export async function setAct(params: Record<string, unknown>) {
             title: params.title == null ? "" : String(params.title),
             documentScanPath: params.document_scan_path == null ? null : String(params.document_scan_path),
             details,
+            posted,
           },
         });
 

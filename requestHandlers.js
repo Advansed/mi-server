@@ -118,7 +118,7 @@ async function fillPoverkaDates(body) {
     `SELECT l.code AS lic,
             b1.number AS number,
             b1.code AS counterCode,
-            FORMAT(DATEADD(YEAR, -2000, b1.Poverka), 'dd.MM.yyyy') AS poverka,
+            FORMAT(DATEADD(YEAR, -2000, b1.Poverka), 'dd.MM.yyyy') AS poverka_date,
             FORMAT(DATEADD(YEAR, -2000, b1.period), 'dd.MM.yyyy') AS predPeriod,
             b1.indice AS predIndice
      FROM inter_vesta.dbo.t_counters b1
@@ -143,13 +143,17 @@ async function fillPoverkaDates(body) {
         dates.find((row) => row.number && row.number === counter.number) ||
         dates.find((row) => row.counterCode && row.counterCode === counter.code) ||
         (dates.length === 1 ? dates[0] : null);
-      if (!match) continue;
-      if (match.poverka) {
-        if (isPoverkaStatus(counter.poverka)) counter.poverka_state = Number(counter.poverka);
-        counter.poverka = match.poverka;
-        counter.p_data = match.poverka;
-        counter.poverka_date = match.poverka;
+      if (!match) {
+        delete counter.poverka;
+        delete counter.p_data;
+        continue;
       }
+      if (isPoverkaStatus(counter.poverka) && counter.poverka_state == null) {
+        counter.poverka_state = Number(counter.poverka);
+      }
+      if (match.poverka_date) counter.poverka_date = match.poverka_date;
+      delete counter.poverka;
+      delete counter.p_data;
       if (match.predPeriod) counter.predPeriod = match.predPeriod;
       if (match.predIndice != null && match.predIndice !== "") counter.predIndice = match.predIndice;
     }
