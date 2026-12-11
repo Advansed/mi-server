@@ -5,6 +5,7 @@ import { asDate, asNumber, parseJson } from "../json";
 import { licCodeByRef } from "../sql/vesta";
 
 const NEW_ORDER_STATUS = "323A837E-9715-4A95-B63C-E44D57C461E2";
+const FINISHED_STATUSES = ["Завершен", "Завершено", "Выполнена", "Выполнено"];
 
 function orderView(row: {
   id: string;
@@ -52,11 +53,24 @@ export async function listInvoices(token: string) {
   const user = await findLogin(token);
   if (!user) return { success: false, message: "Токен не найден или невалиден" };
 
-  const rows = await prisma.t_orders.findMany({
-    where: user.division ? { division: { contains: user.division } } : {},
-    orderBy: { date: "desc" },
-    take: 50,
-  });
+  const division = user.division ? { division: { contains: user.division } } : {};
+  const [openRows, doneRows] = await Promise.all([
+    prisma.t_orders.findMany({
+      where: {
+        ...division,
+        OR: [{ statusEx: null }, { statusEx: { notIn: FINISHED_STATUSES } }],
+      },
+      orderBy: { date: "desc" },
+    }),
+    prisma.t_orders.findMany({
+      where: { ...division, statusEx: { in: FINISHED_STATUSES } },
+      orderBy: { date: "desc" },
+      take: 50,
+    }),
+  ]);
+  const rows = [...openRows, ...doneRows].sort(
+    (left, right) => (right.date?.getTime() ?? 0) - (left.date?.getTime() ?? 0),
+  );
   const typeIds = [...new Set(rows.flatMap((row) => (row.workType && isGuid(row.workType) ? [row.workType] : [])))];
   const types = typeIds.length
     ? await prisma.t_work_types.findMany({
