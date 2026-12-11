@@ -153,7 +153,7 @@ async function buildActMrrEquipments(order: {
     const number = (matched ? counterNumber(matched) : "") || markedNumber(workModel) || workNumber;
     const amount = matched ? str(matched.predIndice ?? matched.indice ?? matched.value ?? matched.indication) : "";
     return {
-      equip_id: str(w.id ?? w.equip_id ?? w.equipment_id ?? matched?.counterId ?? matched?.id),
+      equip_id: str(w.equip_id ?? w.equipment_id ?? matched?.counterId ?? matched?.id),
       model: workModel || str(matched?.tip ?? matched?.name ?? matched?.model),
       number,
       seal: str(matched?.seal ?? matched?.seal_number ?? ""),

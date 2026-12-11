@@ -5,6 +5,7 @@ import { asDate, asNumber, parseJson } from "../json";
 import { licCodeByRef } from "../sql/vesta";
 
 const NEW_ORDER_STATUS = "323A837E-9715-4A95-B63C-E44D57C461E2";
+const NIL_GUID = "00000000-0000-0000-0000-000000000000";
 const FINISHED_STATUSES = ["Завершен", "Завершено", "Выполнена", "Выполнено"];
 
 function orderView(row: {
@@ -72,19 +73,38 @@ export async function listInvoices(token: string) {
     (left, right) => (right.date?.getTime() ?? 0) - (left.date?.getTime() ?? 0),
   );
   const typeIds = [...new Set(rows.flatMap((row) => (row.workType && isGuid(row.workType) ? [row.workType] : [])))];
-  const types = typeIds.length
-    ? await prisma.t_work_types.findMany({
-        where: { id: { in: typeIds } },
-        select: { id: true, name: true },
-      })
-    : [];
+  const executorIds = [...new Set(rows.flatMap((row) => {
+    const id = row.executor?.trim();
+    return id && isGuid(id) && id.toLowerCase() !== NIL_GUID ? [id] : [];
+  }))];
+  const [types, people] = await Promise.all([
+    typeIds.length
+      ? prisma.t_work_types.findMany({
+          where: { id: { in: typeIds } },
+          select: { id: true, name: true },
+        })
+      : [],
+    executorIds.length
+      ? prisma.t_logins.findMany({
+          where: { id: { in: executorIds } },
+          select: { id: true, name: true, role: true },
+        })
+      : [],
+  ]);
   const typeName = new Map(types.map((type) => [type.id.toLowerCase(), type.name ?? ""]));
+  const personById = new Map(people.map((person) => [person.id.toLowerCase(), person]));
   return {
     success: true,
     data: rows.map((row) => {
       const view = orderView(row);
       view.work_type = row.workType ? typeName.get(row.workType.toLowerCase()) || "" : "";
-      return view;
+      const person = personById.get(String(row.executor || '').trim().toLowerCase());
+      return {
+        ...view,
+        worker: person
+          ? { id: person.id, name: person.name ?? "", role: person.role ?? "" }
+          : null,
+      };
     }),
   };
 }
