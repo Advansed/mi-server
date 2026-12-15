@@ -114,9 +114,20 @@ export async function listMpInvoices(params: Record<string, unknown>) {
   const user = await findLogin(params.token);
   if (!user) return { success: false, message: "Токен не найден или невалиден" };
 
+  const history = params.history === true || params.history === 1 || params.history === "1" || params.history === "true";
   const rows = await prisma.t_orders.findMany({
-    where: { executor: user.id, statusEx: { in: ["Назначен", "В работе"] } },
-    orderBy: { date: "desc" },
+    where: {
+      executor: user.id,
+      ...(history
+        ? {
+            OR: [
+              { statusEx: { contains: "Заверш" } },
+              { statusEx: { contains: "Выполн" } },
+            ],
+          }
+        : { statusEx: { in: ["Назначен", "В работе"] } }),
+    },
+    orderBy: history ? { completeDate: "desc" } : { date: "desc" },
     take: 50,
   });
   const typeIds = [...new Set(rows.flatMap((row) => (row.workType && isGuid(row.workType) ? [row.workType] : [])))];

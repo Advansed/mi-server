@@ -193,7 +193,7 @@ const ACT_TITLE: Record<string, string> = {
   predp: "Предписание",
   actaad: "Акт проверки газифицированного объекта (ААД)",
   actwc: "Акт выполненных работ",
-  work_completed_to: "Акт выполненных работ ТО",
+  work_completed_to: "Акт выполненных работ заявок",
 };
 
 export async function nextActNumber(actType: string) {

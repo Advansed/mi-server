@@ -58,11 +58,16 @@ export async function closeSession(params: Record<string, unknown>) {
   if (params.token == null) return { success: false, message: "Не верный токен" };
   const user = await findLogin(params.token);
   if (!user) return { success: false, message: "Токен не найден или невалиден" };
-  if (params.id == null) return { success: false, message: "Не указана сессия" };
 
-  const row = await prisma.t_session.findFirst({
-    where: { id: String(params.id), userId: user.id },
-  });
+  const sessionId = params.id == null || params.id === "" ? null : String(params.id);
+  const row = sessionId
+    ? await prisma.t_session.findFirst({
+        where: { id: sessionId, userId: user.id },
+      })
+    : await prisma.t_session.findFirst({
+        where: { userId: user.id, closeDate: null },
+        orderBy: { openDate: "desc" },
+      });
   if (!row) return { success: false, message: "Сессия не найдена" };
   if (row.closeDate) return { success: false, message: "Смена уже закрыта" };
 
