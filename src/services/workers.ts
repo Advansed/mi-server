@@ -15,12 +15,16 @@ export async function listWorkers(token: string) {
   const ids = people.map((person) => person.id);
   if (ids.length === 0) return { success: true, data: [] };
 
-  const [locations, openOrders, closedOrders] = await Promise.all([
-    prisma.t_locations.findMany({
-      where: { userId: { in: ids } },
-      orderBy: { id: "desc" },
-      select: { userId: true, lat: true, lon: true, updatedAt: true },
-    }),
+  const [locationRows, openOrders, closedOrders] = await Promise.all([
+    Promise.all(
+      ids.map((id) =>
+        prisma.t_locations.findFirst({
+          where: { userId: id },
+          orderBy: { updatedAt: "desc" },
+          select: { userId: true, lat: true, lon: true, updatedAt: true },
+        }),
+      ),
+    ),
     prisma.t_orders.groupBy({
       by: ["executor"],
       where: { executor: { in: ids }, completeDate: null },
@@ -33,10 +37,9 @@ export async function listWorkers(token: string) {
     }),
   ]);
 
-  const latest = new Map<string, (typeof locations)[number]>();
-  for (const location of locations) {
-    if (!latest.has(location.userId)) latest.set(location.userId, location);
-  }
+  const latest = new Map(
+    locationRows.flatMap((location) => (location ? [[location.userId, location] as const] : [])),
+  );
   const open = new Map(openOrders.map((row) => [row.executor, row._count._all]));
   const closed = new Map(closedOrders.map((row) => [row.executor, row._count._all]));
 
@@ -82,4 +85,19 @@ export async function setLocation(params: Record<string, unknown>) {
     },
   });
   return { success: true, message: "Координаты успешно добавлены" };
+}
+
+const LOCATION_KEEP_MS = 48 * 60 * 60 * 1000;
+
+export async function trimOldLocations() {
+  const cutoff = new Date(Date.now() - LOCATION_KEEP_MS);
+  try {
+    const removed = await prisma.$executeRaw`
+      DELETE TOP (1000) FROM t_locations WHERE UpdatedAt < ${cutoff}
+    `;
+    if (removed) console.log(`[locations] removed ${removed}`);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("[locations] trim failed", message);
+  }
 }

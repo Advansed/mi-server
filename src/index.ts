@@ -3,6 +3,7 @@ import { describeDbError } from "./db";
 import { toJsonValue } from "./json";
 import { dispatch } from "./routes";
 import { attach } from "./socket";
+import { trimOldLocations } from "./services/workers";
 
 const PORT = Number(process.env.PORT || 3060);
 const BODY_LIMIT = 50 * 1024 * 1024;
@@ -65,6 +66,7 @@ async function onRequest(req: IncomingMessage, res: ServerResponse) {
     return;
   }
 
+  const started = Date.now();
   try {
     const params =
       req.method === "GET" ? queryParams(url) : ((await readBody(req)) as Record<string, unknown>);
@@ -74,7 +76,10 @@ async function onRequest(req: IncomingMessage, res: ServerResponse) {
     const header = req.headers["x-exchange-key"];
     const exchangeHeader = Array.isArray(header) ? header[0] : header;
     const reply = await dispatch(url.pathname, record, exchangeHeader);
-    if (!quiet) console.log("[response]", reply.status, url.pathname, logText(reply.text ?? reply.body));
+    const elapsed = Date.now() - started;
+    if (!quiet || elapsed > 5_000) {
+      console.log("[response]", reply.status, url.pathname, `${elapsed}ms`, logText(reply.text ?? reply.body));
+    }
     send(res, reply.status, reply.body, reply.text);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -92,9 +97,35 @@ export function start() {
   const server = createServer((req, res) => {
     void onRequest(req, res);
   });
+  server.requestTimeout = 120_000;
+  server.headersTimeout = 70_000;
+  server.keepAliveTimeout = 65_000;
   attach(server);
   server.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
+  });
+
+  setInterval(() => {
+    void trimOldLocations();
+  }, 10 * 60 * 1000);
+
+  let tick = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    const lag = now - tick - 15_000;
+    tick = now;
+    if (lag > 60_000) {
+      console.error(`[process] event loop lag ${lag}ms, restart`);
+      process.exit(1);
+    }
+  }, 15_000);
+
+  process.on("unhandledRejection", (err) => {
+    console.error("[process] unhandledRejection", err);
+  });
+  process.on("uncaughtException", (err) => {
+    console.error("[process] uncaughtException", err);
+    process.exit(1);
   });
 }
 

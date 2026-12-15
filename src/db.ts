@@ -146,16 +146,30 @@ const adapter = new PrismaMssql(
     database: sql.database,
     user: sql.user,
     password: sql.password,
-    encrypt: sql.encrypt,
-    trustServerCertificate: sql.trustServerCertificate,
+    connectionTimeout: 15_000,
+    requestTimeout: 20_000,
+    pool: {
+      max: 10,
+      min: 0,
+      idleTimeoutMillis: 20_000,
+      acquireTimeoutMillis: 15_000,
+      createTimeoutMillis: 15_000,
+      destroyTimeoutMillis: 5_000,
+    },
     options: {
       encrypt: sql.encrypt,
       trustServerCertificate: sql.trustServerCertificate,
+      enableArithAbort: true,
+      connectTimeout: 15_000,
+      requestTimeout: 20_000,
+      appName: "mi-server",
     },
   },
   {
     onPoolError(err) {
-      console.error(`[pool] error ${poolLabel}: ${driverDetail(err)}`);
+      const detail = driverDetail(err);
+      console.error(`[pool] error ${poolLabel}: ${detail}`);
+      void reconnectPool(detail);
     },
     onConnectionError(err) {
       console.error(`[pool] connection ${poolLabel}: ${driverDetail(err)}`);
@@ -164,6 +178,36 @@ const adapter = new PrismaMssql(
 );
 
 export const prisma = new PrismaClient({ adapter });
+
+let reconnecting = false;
+let reconnectAfter = 0;
+
+async function reconnectPool(reason: string) {
+  const now = Date.now();
+  if (reconnecting || now < reconnectAfter) return;
+  reconnecting = true;
+  reconnectAfter = now + 15_000;
+  console.error(`[pool] reconnect ${poolLabel}: ${reason}`);
+  try {
+    await prisma.$disconnect();
+  } catch (err) {
+    console.error(`[pool] disconnect ${poolLabel}: ${driverDetail(err)}`);
+  }
+  try {
+    await prisma.$connect();
+    console.log(`[pool] reconnected ${poolLabel}`);
+  } catch (err) {
+    console.error(`[pool] reconnect failed ${poolLabel}: ${driverDetail(err)}`);
+  } finally {
+    reconnecting = false;
+  }
+}
+
+setInterval(() => {
+  void prisma.$queryRaw`SELECT 1`.catch((err: unknown) => {
+    void reconnectPool(driverDetail(err));
+  });
+}, 60_000);
 
 console.log(
   `[pool] connecting ${poolLabel} passwordSource=${sql.passwordSource} passwordLength=${sql.password.length} passwordHasAt=${sql.password.includes("@")}`,
