@@ -29,9 +29,8 @@ export async function getWorkTypes(params: Record<string, unknown>) {
   const auth = await divisionOf(params.token);
   if (auth.error) return auth.error;
   const division = auth.user.division?.trim();
-  if (!division) return { success: true, data: [] };
   const rows = await prisma.t_work_types.findMany({
-    where: { division },
+    where: division ? { division } : {},
     orderBy: { name: "asc" },
     select: { id: true, name: true },
   });
@@ -42,9 +41,8 @@ export async function getWorks(params: Record<string, unknown>) {
   const auth = await divisionOf(params.token);
   if (auth.error) return auth.error;
   const division = auth.user.division?.trim();
-  if (!division) return { success: true, data: [] };
   const rows = await prisma.t_works.findMany({
-    where: { division },
+    where: division ? { division } : {},
     orderBy: { name: "asc" },
   });
   return {
