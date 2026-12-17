@@ -139,8 +139,10 @@ loadEnv(join(__dirname, "..", ".env"));
 const sql = sqlConfig(process.env.DATABASE_URL);
 const poolLabel = `${sql.server}:${sql.port} ${sql.database} user ${sql.user}`;
 
-const adapter = new PrismaMssql(
-  {
+const POOL_BREAK = ["ECONNCLOSED", "ENOTOPEN", "ESOCKET", "ETIMEOUT"];
+
+function mssqlConfig() {
+  return {
     server: sql.server,
     port: sql.port,
     database: sql.database,
@@ -163,56 +165,84 @@ const adapter = new PrismaMssql(
       connectTimeout: 15_000,
       requestTimeout: 20_000,
       appName: "mi-server",
+      keepAlive: true,
+      keepAliveInitialDelay: 30_000,
     },
-  },
-  {
+  };
+}
+
+function isPoolBreak(detail: string) {
+  return POOL_BREAK.some((code) => detail.includes(code));
+}
+
+let nextId = 0;
+let activeId = 0;
+let current: PrismaClient;
+let replacing = false;
+
+function createClient() {
+  const id = ++nextId;
+  const adapter = new PrismaMssql(mssqlConfig(), {
     onPoolError(err) {
       const detail = driverDetail(err);
       console.error(`[pool] error ${poolLabel}: ${detail}`);
-      void reconnectPool(detail);
+      if (id !== activeId || !isPoolBreak(detail)) return;
+      void replaceClient(detail);
     },
     onConnectionError(err) {
-      console.error(`[pool] connection ${poolLabel}: ${driverDetail(err)}`);
+      const detail = driverDetail(err);
+      console.error(`[pool] connection ${poolLabel}: ${detail}`);
+      if (id !== activeId || !isPoolBreak(detail)) return;
+      void replaceClient(detail);
     },
-  },
-);
+  });
+  return { id, client: new PrismaClient({ adapter }) };
+}
 
-export const prisma = new PrismaClient({ adapter });
-
-let reconnecting = false;
-let reconnectAfter = 0;
-
-async function reconnectPool(reason: string) {
-  const now = Date.now();
-  if (reconnecting || now < reconnectAfter) return;
-  reconnecting = true;
-  reconnectAfter = now + 15_000;
-  console.error(`[pool] reconnect ${poolLabel}: ${reason}`);
+async function replaceClient(reason: string) {
+  if (replacing) return;
+  replacing = true;
+  const previous = current;
+  const next = createClient();
+  console.error(`[pool] replace ${poolLabel}: ${reason}`);
   try {
-    await prisma.$disconnect();
+    await next.client.$connect();
+    current = next.client;
+    activeId = next.id;
+    console.log(`[pool] replaced ${poolLabel}`);
+    void previous.$disconnect().catch((err: unknown) => {
+      console.error(`[pool] disconnect ${poolLabel}: ${driverDetail(err)}`);
+    });
   } catch (err) {
-    console.error(`[pool] disconnect ${poolLabel}: ${driverDetail(err)}`);
-  }
-  try {
-    await prisma.$connect();
-    console.log(`[pool] reconnected ${poolLabel}`);
-  } catch (err) {
-    console.error(`[pool] reconnect failed ${poolLabel}: ${driverDetail(err)}`);
+    console.error(`[pool] replace failed ${poolLabel}: ${driverDetail(err)}`);
+    void next.client.$disconnect().catch(() => undefined);
   } finally {
-    reconnecting = false;
+    replacing = false;
   }
 }
 
+const first = createClient();
+current = first.client;
+activeId = first.id;
+
+export const prisma = new Proxy({} as PrismaClient, {
+  get(_target, prop) {
+    const client = current;
+    const value = client[prop as keyof PrismaClient];
+    return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(client) : value;
+  },
+});
+
 setInterval(() => {
-  void prisma.$queryRaw`SELECT 1`.catch((err: unknown) => {
-    void reconnectPool(driverDetail(err));
+  void current.$queryRaw`SELECT 1`.catch((err: unknown) => {
+    void replaceClient(driverDetail(err));
   });
 }, 60_000);
 
 console.log(
   `[pool] connecting ${poolLabel} passwordSource=${sql.passwordSource} passwordLength=${sql.password.length} passwordHasAt=${sql.password.includes("@")}`,
 );
-void prisma.$connect().then(
+void current.$connect().then(
   () => console.log(`[pool] connected ${poolLabel}`),
   (err: unknown) => console.error(`[pool] connect failed ${poolLabel}: ${driverDetail(err)}`),
 );
