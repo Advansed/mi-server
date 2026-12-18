@@ -137,7 +137,7 @@ function countersOf(rows: CounterRow[], licId: Buffer, strict: boolean) {
       // Дата поверки — всегда, в том числе когда статус «в срок» (0).
       const poverkaDate = shown ? format104(shown) : "";
       return {
-        counterId: hexOf(row.id),
+        counterId: toUniq(asBuffer(row.id)),
         code: row.code,
         name: row.name,
         number: row.number,
