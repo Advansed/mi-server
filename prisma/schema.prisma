@@ -185,6 +185,23 @@ model t_tarifes {
   @@map("t_tarifes")
 }
 
+model v_tarifes {
+  period    DateTime @db.DateTime2
+  lic       String   @db.UniqueIdentifier
+  agree     String   @db.UniqueIdentifier
+  agreeName String?  @map("agree_name") @db.NVarChar(255)
+  equip     String   @db.UniqueIdentifier
+  equipName String?  @map("equip_name") @db.NVarChar(255)
+  works     String   @db.UniqueIdentifier
+  worksName String   @map("works_name") @db.NVarChar(255)
+  amount    Decimal? @db.Decimal(15, 2)
+  tarif     Decimal? @db.Decimal(15, 2)
+  code      String?  @db.NVarChar(50)
+
+  @@id([lic, agree, equip, works])
+  @@map("v_tarifes")
+}
+
 model t_work_types {
   id       String  @id @db.UniqueIdentifier
   code     String? @db.NVarChar(50)

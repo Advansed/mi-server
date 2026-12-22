@@ -201,20 +201,18 @@ function sameGuid(left: string, right: string) {
 async function enrich(lic: LicRow, counters: CounterRow[], debts: DebtRow[], idMode: "uniq" | "hex", strict: boolean) {
   const id = asBuffer(lic.id);
   const subscriberId = toUniq(id);
-  const licKeys = guidForms(subscriberId);
-  const [agreements, tariffs, ownedEquipments, activeCount] = await Promise.all([
-    prisma.t_agreements.findMany({ where: { subscriberId } }),
-    prisma.t_tarifes.findMany({ where: { lic: { in: licKeys } } }),
-    prisma.t_equipments.findMany({ where: { lc: { in: licKeys } } }),
-    Promise.resolve(counters.filter((row) => sameBytes(row.lc, id)).length),
+  const code = lic.code?.trim() ?? "";
+  const tariffs = code ? await prisma.v_tarifes.findMany({ where: { code } }) : [];
+  const agreeIds = [...new Set(tariffs.flatMap((row) => guidForms(row.agree)))];
+  const equipIds = [...new Set(tariffs.flatMap((row) => guidForms(row.equip)))];
+  const [agreements, linkedEquipments] = await Promise.all([
+    agreeIds.length ? prisma.t_agreements.findMany({ where: { id: { in: agreeIds } } }) : Promise.resolve([]),
+    equipIds.length ? prisma.t_equipments.findMany({ where: { id: { in: equipIds } } }) : Promise.resolve([]),
   ]);
-  const linkedIds = [...new Set(tariffs.flatMap((row) => guidForms(row.equip)))];
-  const linkedEquipments = linkedIds.length
-    ? await prisma.t_equipments.findMany({ where: { id: { in: linkedIds } } })
-    : [];
+  const activeCount = counters.filter((row) => sameBytes(row.lc, id)).length;
   const seenEquip = new Set<string>();
   const catalog = [];
-  for (const row of [...ownedEquipments, ...linkedEquipments]) {
+  for (const row of linkedEquipments) {
     const forms = guidForms(row.id).map((form) => form.toLowerCase());
     if (forms.some((form) => seenEquip.has(form))) continue;
     for (const form of forms) seenEquip.add(form);
