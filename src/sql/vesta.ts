@@ -179,6 +179,43 @@ function debtsOf(rows: DebtRow[], licId: Buffer) {
   return [...buckets.values()];
 }
 
+export function joinAgreeNames(names: Array<string | null | undefined>): string {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const raw of names) {
+    const name = String(raw ?? "").trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(name);
+  }
+  return unique.join(", ");
+}
+
+export async function agreeNamesByCodes(codes: Array<string | null | undefined>): Promise<Map<string, string>> {
+  const uniqueCodes = [...new Set(codes.map((code) => String(code ?? "").trim()).filter(Boolean))];
+  const result = new Map<string, string>();
+  for (let index = 0; index < uniqueCodes.length; index += 500) {
+    const chunk = uniqueCodes.slice(index, index + 500);
+    const rows = await prisma.v_tarifes.findMany({
+      where: { code: { in: chunk } },
+      select: { code: true, agreeName: true },
+      orderBy: { agreeName: "asc" },
+    });
+    const grouped = new Map<string, string[]>();
+    for (const row of rows) {
+      const code = String(row.code ?? "").trim();
+      if (!code) continue;
+      const list = grouped.get(code) ?? [];
+      list.push(row.agreeName ?? "");
+      grouped.set(code, list);
+    }
+    for (const [code, names] of grouped) result.set(code, joinAgreeNames(names));
+  }
+  return result;
+}
+
 function guidForms(guid: string): string[] {
   const value = guid.trim();
   if (!isGuid(value)) return [];
@@ -285,6 +322,7 @@ async function enrich(lic: LicRow, counters: CounterRow[], debts: DebtRow[], idM
       end_date: row.endDate,
     })),
     equipments: [...fromCatalog, ...fromTariffs],
+    agree_name: joinAgreeNames(tariffs.map((row) => row.agreeName)),
   };
 }
 

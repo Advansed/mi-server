@@ -2,7 +2,7 @@ import { findLogin } from "../auth";
 import { prisma, type Tx } from "../db";
 import { isGuid } from "../guid";
 import { asDate, asNumber, parseJson } from "../json";
-import { licCodeByRef } from "../sql/vesta";
+import { agreeNamesByCodes, licCodeByRef } from "../sql/vesta";
 
 const NEW_ORDER_STATUS = "323A837E-9715-4A95-B63C-E44D57C461E2";
 const NIL_GUID = "00000000-0000-0000-0000-000000000000";
@@ -77,7 +77,7 @@ export async function listInvoices(token: string) {
     const id = row.executor?.trim();
     return id && isGuid(id) && id.toLowerCase() !== NIL_GUID ? [id] : [];
   }))];
-  const [types, people] = await Promise.all([
+  const [types, people, agreeByCode] = await Promise.all([
     typeIds.length
       ? prisma.t_work_types.findMany({
           where: { id: { in: typeIds } },
@@ -90,6 +90,7 @@ export async function listInvoices(token: string) {
           select: { id: true, name: true, role: true },
         })
       : [],
+    agreeNamesByCodes(rows.map((row) => row.lic)),
   ]);
   const typeName = new Map(types.map((type) => [type.id.toLowerCase(), type.name ?? ""]));
   const personById = new Map(people.map((person) => [person.id.toLowerCase(), person]));
@@ -101,6 +102,7 @@ export async function listInvoices(token: string) {
       const person = personById.get(String(row.executor || '').trim().toLowerCase());
       return {
         ...view,
+        agree_name: agreeByCode.get(String(row.lic ?? "").trim()) || "",
         worker: person
           ? { id: person.id, name: person.name ?? "", role: person.role ?? "" }
           : null,
@@ -138,6 +140,7 @@ export async function listMpInvoices(params: Record<string, unknown>) {
       })
     : [];
   const typeName = new Map(types.map((type) => [type.id.toLowerCase(), type.name ?? ""]));
+  const agreeByCode = await agreeNamesByCodes(rows.map((row) => row.lic));
   return {
     success: true,
     data: rows.map((row) => ({
@@ -151,6 +154,7 @@ export async function listMpInvoices(params: Record<string, unknown>) {
       lic: row.lic,
       service: row.description,
       work_type: row.workType ? typeName.get(row.workType.toLowerCase()) || "" : "",
+      agree_name: agreeByCode.get(String(row.lic ?? "").trim()) || "",
       status: row.statusEx,
       plan_date: row.planDate,
       complete_date: row.completeDate,
