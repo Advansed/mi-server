@@ -109,6 +109,7 @@ model t_logins {
   token    String?  @db.UniqueIdentifier
   lat      Decimal? @db.Decimal(15, 8)
   lon      Decimal? @db.Decimal(15, 8)
+  deviceId String?  @map("device_id") @db.UniqueIdentifier
 
   @@map("t_logins")
 }
@@ -136,9 +137,20 @@ model t_orders {
   workType     String?   @map("work_type") @db.UniqueIdentifier
   statusEx     String?   @map("status_ex") @db.VarChar(24)
   parent_id    String?   @db.UniqueIdentifier
+  receiptUuid  String?   @map("receipt_uuid") @db.NVarChar(64)
 
   @@id([id, licId])
   @@map("t_orders")
+}
+
+model t_device {
+  id       String  @id @db.UniqueIdentifier
+  deviceId String  @unique @map("device_id") @db.NVarChar(64)
+  shopId   String  @map("shop_id") @db.NVarChar(64)
+  name     String? @db.NVarChar(255)
+  cloudId  String? @map("cloud_id") @db.NVarChar(64)
+
+  @@map("t_device")
 }
 
 model t_payments {

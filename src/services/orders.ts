@@ -161,6 +161,7 @@ export async function listMpInvoices(params: Record<string, unknown>) {
       comment: row.comment,
       works: parseJson(row.works),
       parent_id: row.parent_id,
+      receipt_uuid: row.receiptUuid,
     })),
   };
 }

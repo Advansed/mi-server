@@ -5,6 +5,7 @@ import { getAct, getActs, setAct } from "./services/acts";
 import { getWorks, getWorkTypes, listPlots } from "./services/catalog";
 import { addLic, delLic, getLic, getLics } from "./services/lics";
 import { listInvoices, listMpInvoices, setInvAddress, setInvLic, setInvWorker, setInvoice, setMpInv } from "./services/orders";
+import { checkEvotorStatus, createEvotorOrder, listEvotorDevices, setUserDevice } from "./services/evotor";
 import { checkSbpStatus, createSbpPayment } from "./services/sbp";
 import { closeSession, getSession, login, openSession } from "./services/session";
 import { listWorkers, setLocation } from "./services/workers";
@@ -146,6 +147,14 @@ async function dispatchApp(route: string, params: Record<string, unknown>) {
       return createSbpPayment(params);
     case "/mp_sbp_status":
       return checkSbpStatus(params);
+    case "/evotor_devices":
+      return listEvotorDevices(params);
+    case "/set_user_device":
+      return setUserDevice(params);
+    case "/mp_evotor":
+      return createEvotorOrder(params);
+    case "/mp_evotor_status":
+      return checkEvotorStatus(params);
     case "/mp_get_acts":
       return getActs(params);
     default:

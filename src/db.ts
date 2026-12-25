@@ -14,6 +14,11 @@ const ENV_KEYS = new Set([
   "VTB_PASS",
   "VTB_RETURN_URL",
   "VTB_FAIL_URL",
+  "EVOTOR_URL",
+  "EVOTOR_TOKEN",
+  "EVOTOR_REFRESH_TOKEN",
+  "EVOTOR_USER_ID",
+  "EVOTOR_ANDROID_ID",
 ]);
 
 function loadEnv(file: string) {
