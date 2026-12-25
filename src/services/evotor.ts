@@ -161,6 +161,16 @@ async function requireUser(token: unknown) {
   return user;
 }
 
+export async function currentEvotorDevice(params: Record<string, unknown>) {
+  const user = await requireUser(params.token);
+  if (!user) return { success: false, message: "Неверный токен" };
+
+  if (!user.deviceId) return { success: true, data: { device_id: null, name: null } };
+  const device = await prisma.t_device.findUnique({ where: { id: user.deviceId } });
+  if (!device) return { success: true, data: { device_id: null, name: null } };
+  return { success: true, data: { device_id: device.id, name: device.name } };
+}
+
 export async function listEvotorDevices(params: Record<string, unknown>) {
   const user = await requireUser(params.token);
   if (!user) return { success: false, message: "Неверный токен" };

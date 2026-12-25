@@ -36,6 +36,7 @@ export async function login(params: Record<string, unknown>) {
       role: updated.role,
       image: updated.image,
       token: updated.token,
+      device_id: updated.deviceId,
     },
   };
 }
